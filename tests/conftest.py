@@ -19,6 +19,18 @@ OWNER_DID = "did:plc:upstreamcoveragetest2345"
 SSH_HOST_PORT = 9422
 
 
+def restart_knot(stack: OpenhostStack) -> None:
+    # pasta can still own the forwarded ports when Podman tries to rebind.
+    subprocess.run(["podman", "stop", stack.container_name], check=True, timeout=60)
+    for attempt in range(4):
+        result = subprocess.run(["podman", "start", stack.container_name], capture_output=True, text=True, timeout=60)
+        if result.returncode == 0:
+            return
+        if attempt == 3 or "pasta failed" not in result.stderr or "Address already in use" not in result.stderr:
+            pytest.fail(result.stderr)
+        time.sleep(1)
+
+
 @pytest.fixture(scope="module")
 def stack() -> Iterator[OpenhostStack]:
     """Builds the Dockerfile and deploys a fresh install through the real router; returns once the app is running.

@@ -3,7 +3,7 @@ import subprocess
 from pathlib import Path
 
 import requests
-from conftest import OWNER_DID, knot_hostname, poll, ssh_host_keys, wait_for_knot, websocket_upgrade_status
+from conftest import OWNER_DID, knot_hostname, poll, restart_knot, ssh_host_keys, wait_for_knot, websocket_upgrade_status
 from openhost_test_harness import OpenhostStack
 from playwright.sync_api import Page, expect
 
@@ -94,7 +94,7 @@ def test_owner_sets_the_did_and_the_knot_starts(stack: OpenhostStack, page: Page
     original_host_key = ssh_host_keys()
     master_key.rename(backup)
     try:
-        subprocess.run(["podman", "restart", stack.container_name], check=True)
+        restart_knot(stack)
         poll(
             stack,
             "missing master key did not block startup",
@@ -110,6 +110,6 @@ def test_owner_sets_the_did_and_the_knot_starts(stack: OpenhostStack, page: Page
         assert not master_key.exists()
     finally:
         backup.rename(master_key)
-        subprocess.run(["podman", "restart", stack.container_name], check=True)
+        restart_knot(stack)
     wait_for_knot(stack)
     assert ssh_host_keys() == original_host_key

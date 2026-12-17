@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 import requests
-from conftest import DEPLOY_TIMEOUT, OWNER_DID, knot_hostname, poll, ssh_host_keys, wait_for_knot
+from conftest import DEPLOY_TIMEOUT, OWNER_DID, knot_hostname, poll, restart_knot, ssh_host_keys, wait_for_knot
 from openhost_test_harness import OpenhostStack
 
 FIXTURE_SQL = Path(__file__).parent / "fixtures" / "go-knot-v1.16.1.sql"
@@ -104,7 +104,7 @@ def test_migration_runs_once(legacy: tuple[OpenhostStack, str], tmp_path: Path) 
     stack, head = legacy
     marker = stack.data_dir / "knot" / ".migrated-from-go-knot"
     migrated_at = marker.read_text()
-    subprocess.run(["podman", "restart", stack.container_name], check=True, capture_output=True)
+    restart_knot(stack)
     wait_for_knot(stack)
     # The marker holds the migration's time (to the second), so a second migration would have rewritten it.
     assert marker.read_text() == migrated_at
@@ -115,7 +115,7 @@ def test_migration_runs_once(legacy: tuple[OpenhostStack, str], tmp_path: Path) 
 
     def move_marker(src: Path, dst: Path) -> None:
         subprocess.run(["podman", "unshare", "mv", str(src), str(dst)], check=True)
-        subprocess.run(["podman", "restart", stack.container_name], check=True)
+        restart_knot(stack)
 
     new_data = stack.data_dir / "knot/lfs/after-upgrade"
     subprocess.run(["podman", "unshare", "touch", str(new_data)], check=True)
