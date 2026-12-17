@@ -192,7 +192,7 @@ def _saved_html(hostname: str) -> bytes:
         "<!doctype html><html><head><meta charset=\"utf-8\">"
         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
         f"<title>Tangled knot — starting</title>"
-        "<meta http-equiv=\"refresh\" content=\"8\">"
+        "<meta http-equiv=\"refresh\" content=\"8; url=/\">"
         f"{_STYLE}</head><body>"
         "<h1>Owner DID saved — starting your knot…</h1>"
         "<p>The knot is (re)starting with your identity. This page refreshes "
@@ -372,7 +372,7 @@ class KnotProxyHandler(BaseHTTPRequestHandler):
             return
         log.info("owner DID set to %s; requesting knot start", did)
         # Show a friendly "starting" page, then exit the proxy so the
-        # supervisor (start.sh) restarts the whole container, which
+        # supervisor (start.sh) reinitializes in place, which
         # re-runs openhost-init, reads the persisted DID, and launches
         # the knot.
         self._send_html(200, _saved_html(self.knot_hostname))
@@ -382,7 +382,7 @@ class KnotProxyHandler(BaseHTTPRequestHandler):
         def _bail():
             import time
             time.sleep(1.0)
-            log.info("exiting proxy to trigger container restart with owner DID")
+            log.info("exiting proxy to reload with owner DID")
             os._exit(0)
 
         threading.Thread(target=_bail, daemon=True).start()

@@ -35,7 +35,12 @@ PROXY_PID=$!
 proxy_only() {
     # Keep the container alive on just the proxy so its page is
     # reachable; if the proxy dies, exit so OpenHost restarts us.
-    wait "$PROXY_PID"
+    if wait "$PROXY_PID" && [[ -s "$OPENHOST_TANGLED_OWNER_DID_FILE" ]]; then
+        # Setup succeeded. Reinitialize in place: tearing down the container
+        # can lose the forwarded ports during Podman's automatic restart.
+        echo "[start] owner saved; reinitializing in place"
+        exec /opt/openhost-tangled/start.sh
+    fi
     echo "[start] auth_proxy exited; shutting down"
     exit 1
 }

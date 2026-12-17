@@ -48,9 +48,10 @@ def test_owner_sets_the_did_and_the_knot_starts(stack: OpenhostStack, page: Page
     expect(page.locator("h1")).to_contain_text("Owner DID saved")
     page.screenshot(path=tmp_path / "saved.png")
 
-    # The proxy exits so the container restarts with the DID, and the knot starts.
+    # The setup page returns to the homepage after the supervisor reloads.
     wait_for_knot(stack)
-    home = page.goto(stack.url)
+    page.wait_for_url(f"{stack.url}/", timeout=30000)
+    home = page.reload()
     assert home and home.ok
     expect(page.locator("form[action='/_openhost/set-owner']")).to_have_count(0)
     page.screenshot(path=tmp_path / "home.png")
