@@ -48,7 +48,7 @@ App 1.x ran upstream's Go knot (v1.16.1-alpha); v2.0.0 runs the Rust knot (v1.20
 2. `knot-migrate` rehearses (`--dry-run`), then converts that data into `knot/`, copying the repositories (so the backup stays exactly as it was) and importing the old SSH host key (so users' `known_hosts` entries keep matching). Its report is in the logs and in `knot-migrate.log`.
 3. `knot/.migrated-from-go-knot` records that it's done; later boots skip the migration.
 
-If the migration fails (eg not enough disk for a second copy of the repositories, or a repository `knot-migrate` can't represent), nothing is half-migrated: the partial `knot/` is deleted, the knot stays stopped, the app page tells the owner why (others get a 503), and the next restart retries. The old data stays untouched in `go-knot-backup/`.
+Migration builds a temporary `.knot-migration/` and renames it to `knot/` only after success. If conversion fails, the knot stays stopped, the app page tells the owner why (others get a 503), and the next restart retries from `go-knot-backup/`. If restoring a backup, include hidden files: an existing Rust knot with Go data but no migration marker blocks startup rather than overwriting newer repositories.
 
 After migrating, re-verify the knot at [tangled.org → Settings → Knots](https://tangled.org/settings/knots). Once you're happy with it, you can delete `go-knot-backup/` to reclaim its space. To roll back to app 1.x instead, stop the app, move `go-knot-backup/knotserver.db*`, `repositories/` and `keys/` back to the top of the app data dir, and deploy the 1.x version; changes made on the Rust knot are not carried back.
 

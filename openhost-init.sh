@@ -128,8 +128,8 @@ chmod 0600 "$MASTER_KEY_FILE" 2>/dev/null || true
 #      mode, which only reads the source (the database read-only), so
 #      the backup stays exactly as the old knot left it,
 #   3. mark knot/ as migrated.
-# A failed or interrupted migration leaves no marker: the partial knot/
-# is deleted (it holds only copies) and the migration is retried on the
+# A failed or interrupted migration leaves only a disposable staging
+# directory, and the migration is retried on the
 # next boot, while the knot stays stopped.  The migration needs room for
 # a second copy of the repositories; knot-migrate checks before copying.
 legacy_items=(knotserver.db knotserver.db-wal knotserver.db-shm repositories keys)
@@ -142,6 +142,13 @@ migrate_go_knot() {
     log "found data from the Go knot (app 1.x); migrating it to the Rust knot."
     log "this happens once; the old data is kept in $BACKUP_DIR."
 
+    # An incomplete restore can omit the dotfile marker. Never erase a
+    # live Rust knot and replace it with the stale Go snapshot in that case.
+    local staging="$PERSIST/.knot-migration"
+    if [[ -n "$(find "$KNOT_DIR" -mindepth 1 ! -type d -print -quit)" ]]; then
+        block_start "$KNOT_DIR contains data but its migration marker is missing. Check your backup and restore the marker if migration already completed."
+        return
+    fi
     mkdir -p "$BACKUP_DIR"
     local item
     for item in "${legacy_items[@]}"; do
@@ -155,9 +162,8 @@ migrate_go_knot() {
     done
     mkdir -p "$BACKUP_DIR/repositories"
 
-    # Anything in knot/ is left over from an interrupted attempt (there's
-    # no marker): only copies, so start over.
-    find "$KNOT_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+    rm -rf "$staging"
+    mkdir "$staging"
 
     if [[ ! -f "$BACKUP_DIR/keys/ssh_host_ed25519_key" ]]; then
         block_start "the Go knot's SSH host key $BACKUP_DIR/keys/ssh_host_ed25519_key is missing; knot-migrate needs it to keep the key your users already trust."
@@ -178,7 +184,7 @@ EOF
         --host-key "$BACKUP_DIR/keys/ssh_host_ed25519_key"
         --plc-url "$PLC_DIRECTORY"
         --contact-email "$CONTACT_EMAIL"
-        --target "$KNOT_DIR"
+        --target "$staging"
     )
 
     local key
@@ -187,20 +193,24 @@ EOF
         echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ) knot-migrate (dry run) ==="
     } >> "$MIGRATION_LOG"
     if ! KNOT_MASTER_KEY="$key" /usr/local/bin/knot-migrate "${args[@]}" --dry-run 2>&1 | tee -a "$MIGRATION_LOG"; then
-        find "$KNOT_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+        rm -rf "$staging"
         block_start "migrating from the Go knot failed its rehearsal (knot-migrate --dry-run); knot-migrate's report is in the app logs and $MIGRATION_LOG. Your old data is untouched in $BACKUP_DIR."
         return
     fi
     echo "=== $(date -u +%Y-%m-%dT%H:%M:%SZ) knot-migrate ===" >> "$MIGRATION_LOG"
     if ! KNOT_MASTER_KEY="$key" /usr/local/bin/knot-migrate "${args[@]}" 2>&1 | tee -a "$MIGRATION_LOG"; then
-        find "$KNOT_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
+        rm -rf "$staging"
         block_start "migrating from the Go knot failed (knot-migrate); knot-migrate's report is in the app logs and $MIGRATION_LOG. Your old data is untouched in $BACKUP_DIR; the next restart retries."
         return
     fi
 
     # knot-migrate wrote config.toml as a record of what it chose; the
     # knot reads /etc/knot/config.toml (below).
-    date -u +%Y-%m-%dT%H:%M:%SZ > "$MIGRATED_MARKER"
+    date -u +%Y-%m-%dT%H:%M:%SZ > "$staging/.migrated-from-go-knot"
+    # A boot without an owner may already have made these empty directories.
+    rmdir --ignore-fail-on-non-empty "$KNOT_DIR/repos" "$KNOT_DIR/lfs" 2>/dev/null || true
+    rmdir "$KNOT_DIR"
+    mv -T "$staging" "$KNOT_DIR"
     log "migration from the Go knot complete."
 }
 

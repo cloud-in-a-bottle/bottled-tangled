@@ -1,9 +1,11 @@
 import stat
 import subprocess
+from pathlib import Path
 
 import requests
 from conftest import OWNER_DID, knot_hostname, poll, ssh_host_keys, wait_for_knot, websocket_upgrade_status
 from openhost_test_harness import OpenhostStack
+from playwright.sync_api import Page, expect
 
 
 def test_anonymous_visitors_reach_the_knot_but_cannot_configure_it(stack: OpenhostStack) -> None:
@@ -26,7 +28,7 @@ def test_anonymous_visitors_reach_the_knot_but_cannot_configure_it(stack: Openho
     assert not (stack.data_dir / "owner-did").exists(), "anonymous set-owner wrote the owner DID"
 
 
-def test_owner_sets_the_did_and_the_knot_starts(stack: OpenhostStack) -> None:
+def test_owner_sets_the_did_and_the_knot_starts(stack: OpenhostStack, page: Page, tmp_path: Path) -> None:
     """The owner gets the setup form (greeted by their platform username); saving a DID starts the knot as that owner."""
     setup = stack.owner_session.get(f"{stack.url}/", headers={"Accept": "text/html"}, timeout=30)
     assert setup.status_code == 200, f"owner GET /: {setup.status_code}: {setup.text[:300]}"
@@ -34,11 +36,24 @@ def test_owner_sets_the_did_and_the_knot_starts(stack: OpenhostStack) -> None:
         setup.text[:1000]
     )
 
-    saved = stack.owner_session.post(f"{stack.url}/_openhost/set-owner", data={"did": OWNER_DID}, timeout=30)
-    assert saved.status_code == 200 and "Owner DID saved" in saved.text, f"{saved.status_code}: {saved.text[:500]}"
+    stack.playwright_login(page)
+    page.goto(stack.url)
+    page.get_by_label("Owner DID").fill("not-a-did")
+    page.get_by_role("button", name="Save & start knot").click()
+    expect(page.locator("body")).to_contain_text("valid DID")
+    page.screenshot(path=tmp_path / "invalid.png")
+    assert not (stack.data_dir / "owner-did").exists()
+    page.get_by_label("Owner DID").fill(OWNER_DID)
+    page.get_by_role("button", name="Save & start knot").click()
+    expect(page.locator("h1")).to_contain_text("Owner DID saved")
+    page.screenshot(path=tmp_path / "saved.png")
 
     # The proxy exits so the container restarts with the DID, and the knot starts.
     wait_for_knot(stack)
+    home = page.goto(stack.url)
+    assert home and home.ok
+    expect(page.locator("form[action='/_openhost/set-owner']")).to_have_count(0)
+    page.screenshot(path=tmp_path / "home.png")
 
     # The knot runs with the saved DID as its owner (no public XRPC reports it since v1.20.0).
     config = subprocess.run(
@@ -72,3 +87,29 @@ def test_owner_sets_the_did_and_the_knot_starts(stack: OpenhostStack) -> None:
     master_key = stack.data_dir / "knot-master-key"
     assert stat.S_IMODE(master_key.stat().st_mode) == 0o600, oct(master_key.stat().st_mode)
     assert not (stack.data_dir / "go-knot-backup").exists(), "a fresh install made a migration backup"
+
+    # Never silently regenerate the master key for an existing store.
+    assert (stack.data_dir / "knot" / "sealed-keys").exists()
+    backup = master_key.with_suffix(".backup")
+    original_host_key = ssh_host_keys()
+    master_key.rename(backup)
+    try:
+        subprocess.run(["podman", "restart", stack.container_name], check=True)
+        poll(
+            stack,
+            "missing master key did not block startup",
+            lambda: stack.owner_session.get(stack.url, timeout=15),
+            lambda r: r.status_code == 503 and "Restore the master key" in r.text,
+            timeout=60,
+        )
+        page.goto(stack.url)
+        expect(page.locator("body")).to_contain_text("Restore the master key")
+        page.screenshot(path=tmp_path / "blocked.png")
+        public = requests.get(stack.url, headers={"X-OpenHost-Is-Owner": "true"}, timeout=15)
+        assert public.status_code == 503 and "master key" not in public.text
+        assert not master_key.exists()
+    finally:
+        backup.rename(master_key)
+        subprocess.run(["podman", "restart", stack.container_name], check=True)
+    wait_for_knot(stack)
+    assert ssh_host_keys() == original_host_key
