@@ -63,6 +63,10 @@ def legacy(tmp_path_factory: pytest.TempPathFactory) -> Iterator[tuple[OpenhostS
 
     def seed(s: OpenhostStack) -> None:
         head.append(_seed_go_knot_data(s.data_dir, scratch))
+        (s.data_dir / "knot/lfs/empty").mkdir(parents=True)
+        staging = s.data_dir / ".knot-migration"
+        staging.mkdir()
+        (staging / "partial").write_text("interrupted conversion")
 
     with OpenhostStack(pre_deploy=seed, deploy_timeout=DEPLOY_TIMEOUT) as s:
         yield s, head[0]
@@ -80,6 +84,8 @@ def test_go_knot_data_migrates_on_first_boot(legacy: tuple[OpenhostStack, str]) 
     assert (data / "go-knot-backup" / "knotserver.db").is_file()
     assert (data / "go-knot-backup" / "repositories" / REPO_DID / "HEAD").is_file()
     assert (data / "knot" / ".migrated-from-go-knot").is_file()
+    assert not (data / "knot/partial").exists()
+    assert not (data / ".knot-migration").exists()
     assert stat.S_IMODE((data / "knot-master-key").stat().st_mode) == 0o600
 
     # Same knot identity, and the repository is served from the new knot.
@@ -111,6 +117,8 @@ def test_migration_runs_once(legacy: tuple[OpenhostStack, str], tmp_path: Path) 
         subprocess.run(["podman", "unshare", "mv", str(src), str(dst)], check=True)
         subprocess.run(["podman", "restart", stack.container_name], check=True)
 
+    new_data = stack.data_dir / "knot/lfs/after-upgrade"
+    subprocess.run(["podman", "unshare", "touch", str(new_data)], check=True)
     move_marker(marker, saved)
     try:
         poll(
@@ -126,6 +134,7 @@ def test_migration_runs_once(legacy: tuple[OpenhostStack, str], tmp_path: Path) 
     finally:
         move_marker(saved, marker)
     wait_for_knot(stack)
+    assert new_data.is_file()
     clone = tmp_path / "clone"
     _git("clone", "-q", "-b", "main", f"{stack.url}/{REPO_DID}", str(clone))
     assert _git("rev-parse", "HEAD", cwd=clone) == head

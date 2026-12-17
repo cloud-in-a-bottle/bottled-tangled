@@ -124,10 +124,10 @@ chmod 0600 "$MASTER_KEY_FILE" 2>/dev/null || true
 # keys/ at the top of the data dir.  On the first boot of this version:
 #   1. move them, untouched, into go-knot-backup/ (renames on the same
 #      filesystem: instant, no extra space),
-#   2. run knot-migrate from the backup into knot/ in its default copy
+#   2. run knot-migrate from the backup into .knot-migration/ in its default copy
 #      mode, which only reads the source (the database read-only), so
 #      the backup stays exactly as the old knot left it,
-#   3. mark knot/ as migrated.
+#   3. mark the staging directory as migrated and rename it to knot/.
 # A failed or interrupted migration leaves only a disposable staging
 # directory, and the migration is retried on the
 # next boot, while the knot stays stopped.  The migration needs room for
@@ -207,9 +207,8 @@ EOF
     # knot-migrate wrote config.toml as a record of what it chose; the
     # knot reads /etc/knot/config.toml (below).
     date -u +%Y-%m-%dT%H:%M:%SZ > "$staging/.migrated-from-go-knot"
-    # A boot without an owner may already have made these empty directories.
-    rmdir --ignore-fail-on-non-empty "$KNOT_DIR/repos" "$KNOT_DIR/lfs" 2>/dev/null || true
-    rmdir "$KNOT_DIR"
+    # Remove only empty directories, including nested ones left by a restore.
+    find "$KNOT_DIR" -depth -type d -empty -delete
     mv -T "$staging" "$KNOT_DIR"
     log "migration from the Go knot complete."
 }
